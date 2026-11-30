@@ -225,9 +225,9 @@
 
   // ---------------------------------------------------------------- add: slips + hours
   function add() {
-    const ents = [["S3RVE", "S3RVE", ""], ["Household – Leon", "Household", "Leon"], ["Household – Marzelle", "Household", "Marzelle"], ["Mansio", "Mansio", ""]];
+    const ents = [["S3RVE", "S3RVE", ""], ["Leon (personal or household)", "Household", "Leon"], ["Marzelle (personal or household)", "Household", "Marzelle"], ["Mansio", "Mansio", ""]];
     const folders = data.slipFolders;
-    const label = (f) => (f.category === "Uncategorised" ? "Other / not sure" : f.category) + (f.property ? ` – ${f.property}` : "");
+    const label = (f) => (f.category === "Uncategorised" ? "Other / not sure" : f.category.startsWith("Personal – ") ? "Personal – own use (clothing etc.)" : f.category) + (f.property ? ` – ${f.property}` : "");
     const active = data.months.map((m, i) => ({ ...m, i })).filter((m) => m.active);
     view.innerHTML = `<h2>Capture a slip</h2><div class="card">
       <div class="file-row"><label class="file-btn">Scan with camera<input type="file" id="slipCam" accept="image/*" capture="environment"></label>
@@ -238,7 +238,7 @@
       <div class="field"><label>Budget line</label><select id="slipLine"></select></div>
       <div class="field"><label>Note (optional)</label><input type="text" id="slipNote" maxlength="40" placeholder="e.g. braai wood"></div>
       <button class="primary" id="slipGo" disabled>Upload slip</button>
-      <p class="fine">Card 5655 purchases are S3RVE's (or Mansio's for Beethoven items). Household slips go to whoever paid. The daily run reads the slip and matches it to the bank line.</p></div>
+      <p class="fine">Card 5655 purchases are S3RVE's (or Mansio's for Beethoven items). Leon / Marzelle: whoever paid. Your own things (clothes, personal items) go on Personal. The daily run reads the slip and matches it to the bank line.</p></div>
       <h2>Log Axnosis hours</h2><div class="card">
       <div class="field"><label>Month</label><select id="hMonth">${active.map((m) => `<option value="${m.i}">${esc(m.label)}</option>`).join("")}</select></div>
       <div class="field"><label>Hours worked</label><input type="number" id="hHours" inputmode="decimal" min="0" max="400" step="0.5"></div>
