@@ -6,7 +6,8 @@
   const LS = { folder: "pf.folder", data: "pf.data", tab: "pf.tab", month: "pf.month" };
   const $ = (s, el = document) => el.querySelector(s);
   const view = $("#view");
-  let pca, account, data = null, state = { tab: localStorage.getItem(LS.tab) || "home", month: null, ent: "Household", ytd: false };
+  let pca, account, data = null, state = { tab: localStorage.getItem(LS.tab) || "home", month: null, ent: null, ytd: false };
+  const me = () => ((account && account.username) || "").toLowerCase().includes("marzelle") ? "Marzelle" : "Leon";
 
   // ---------------------------------------------------------------- helpers
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -151,28 +152,45 @@
   }
 
   function budgets() {
-    const ent = state.ent;
+    const tab = state.ent || me();
+    const person = tab === "Leon" || tab === "Marzelle" ? tab : null;
+    const other = person === "Leon" ? "Marzelle" : "Leon";
+    const ent = person ? "Household" : tab;
     const lines = data.lines.filter((l) => l.entity === ent && (l.type === "Income" || l.type === "Expense"));
     let groups;
-    if (ent === "Household") groups = [["Take-home", (l) => l.type === "Income"], ["Paid by Leon", (l) => l.type === "Expense" && l.paidBy === "Leon"],
-      ["Paid by Marzelle", (l) => l.type === "Expense" && l.paidBy === "Marzelle"], ["Not on the budget", (l) => l.type === "Expense" && !l.paidBy]];
+    if (person) groups = [["Take-home", (l) => l.type === "Income" && l.line.includes(person)],
+      [`${person}'s lines`, (l) => l.type === "Expense" && l.paidBy === person],
+      [`Not on the budget – paid by ${person}`, (l) => l.type === "Expense" && !l.paidBy && (l.payer || "") === person]];
     else if (ent === "S3RVE") groups = [["Income", (l) => l.type === "Income"], ["S3RVE lines", (l) => l.type === "Expense" && l.paidBy], ["Not on the budget", (l) => l.type === "Expense" && !l.paidBy]];
     else { const props = [...new Set(lines.map((l) => l.property || "Mansio General"))];
       groups = [["Income", (l) => l.type === "Income"], ...props.map((p) => [p, (l) => l.type === "Expense" && (l.property || "Mansio General") === p])]; }
     const row = (l) => {
       const bv = pickVal(l.budget), av = pickVal(l.actual), inc = l.type === "Income";
+      const op = person && l.paidBy === person ? pickVal(l.otherPaid || []) : 0;
       if (!bv && !av) return "";
       const left = bv - av, pct = bv ? Math.min(100, (av / bv) * 100) : 100;
       const over = !inc && av > bv + 0.5;
       return `<div class="line"><div class="top-row"><span class="name ${l.paidBy === "Marzelle" ? "purple" : ""}">${esc(l.line)}</span>
         <span class="num">${R(av)} <span class="fine">/ ${R(bv)}</span></span></div>
         <div class="meter ${over ? "over" : inc ? "inc" : ""}"><i style="width:${pct.toFixed(1)}%"></i></div>
-        <div class="meta"><span>${inc ? (av >= bv ? "Received" : "Still to come") : over ? "Over budget" : state.ytd ? "Envelope left" : "Left this month"}</span>
+        <div class="meta"><span>${inc ? (av >= bv ? "Received" : "Still to come") : over ? "Over budget" : state.ytd ? "Envelope left" : "Left this month"}${op ? ` · incl. ${R(op)} paid by ${other}` : ""}</span>
         <span class="num ${inc ? "" : sign(left)}">${R(inc ? av - bv : left)}</span></div></div>`;
     };
-    let html = `<div class="seg">${["Household", "S3RVE", "Mansio"].map((e) => `<button data-ent="${e}" class="${e === ent ? "on" : ""}">${e}</button>`).join("")}</div>
+    let html = `<div class="seg">${["Leon", "Marzelle", "S3RVE", "Mansio"].map((e) => `<button data-ent="${e}" class="${e === tab ? "on" : ""}">${e}</button>`).join("")}</div>
       <div class="toggle"><label><input type="radio" name="per" value="m" ${state.ytd ? "" : "checked"}> ${esc(data.months[state.month].label)}</label>
       <label><input type="radio" name="per" value="y" ${state.ytd ? "checked" : ""}> Year to date</label></div>`;
+    if (person) {
+      const a = data.cash.actual, key = person === "Leon" ? "leon" : "marz";
+      const tin = pickVal(a[key + "In"]), tout = pickVal(a[key + "Out"]);
+      const onOther = pickVal((person === "Leon" ? a.leonOnMarz : a.marzOnLeon) || []);
+      const notB = lines.filter((l) => !l.paidBy && (l.payer || "") === person && l.type === "Expense").map((l) => pickVal(l.actual)).reduce(sum, 0);
+      html += `<div class="card"><div class="head"><span class="title">What ${person} paid</span><span class="sub">${state.ytd ? "year to date" : "this month"}</span></div>
+        <div class="kv"><span class="k">Take-home</span><span class="num">${R(tin)}</span></div>
+        <div class="kv"><span class="k">On own lines</span><span class="num">${R(tout - onOther - notB)}</span></div>
+        <div class="kv"><span class="k">On ${other}'s lines</span><span class="num">${R(onOther)}</span></div>
+        <div class="kv"><span class="k">Not on the budget</span><span class="num">${R(notB)}</span></div>
+        <div class="kv total"><span>Left</span><span class="num ${sign(tin - tout)}">${R(tin - tout)}</span></div></div>`;
+    }
     for (const [title, fn] of groups) {
       const ls = lines.filter(fn); const body = ls.map(row).join("");
       if (!body) continue;
@@ -207,7 +225,7 @@
 
   // ---------------------------------------------------------------- add: slips + hours
   function add() {
-    const ents = ["S3RVE", "Household", "Mansio"];
+    const ents = [["S3RVE", "S3RVE", ""], ["Household – Leon", "Household", "Leon"], ["Household – Marzelle", "Household", "Marzelle"], ["Mansio", "Mansio", ""]];
     const folders = data.slipFolders;
     const label = (f) => (f.category === "Uncategorised" ? "Other / not sure" : f.category) + (f.property ? ` – ${f.property}` : "");
     const active = data.months.map((m, i) => ({ ...m, i })).filter((m) => m.active);
@@ -215,11 +233,11 @@
       <label class="file-btn">Take photo or choose file<input type="file" id="slipFile" accept="image/*,application/pdf" capture="environment"></label>
       <img id="slipPrev" class="preview" hidden alt="">
       <p class="fine" id="slipInfo"></p>
-      <div class="field"><label>Who carries it</label><select id="slipEnt">${ents.map((e) => `<option>${e}</option>`).join("")}</select></div>
+      <div class="field"><label>Who carries it</label><select id="slipEnt">${ents.map((e, i) => `<option value="${i}">${e[0]}</option>`).join("")}</select></div>
       <div class="field"><label>Budget line</label><select id="slipLine"></select></div>
       <div class="field"><label>Note (optional)</label><input type="text" id="slipNote" maxlength="40" placeholder="e.g. braai wood"></div>
       <button class="primary" id="slipGo" disabled>Upload slip</button>
-      <p class="fine">Card 5655 purchases are S3RVE's (or Mansio's for Beethoven items). The daily run reads the slip and matches it to the bank line.</p></div>
+      <p class="fine">Card 5655 purchases are S3RVE's (or Mansio's for Beethoven items). Household slips go to whoever paid. The daily run reads the slip and matches it to the bank line.</p></div>
       <h2>Log Axnosis hours</h2><div class="card">
       <div class="field"><label>Month</label><select id="hMonth">${active.map((m) => `<option value="${m.i}">${esc(m.label)}</option>`).join("")}</select></div>
       <div class="field"><label>Hours worked</label><input type="number" id="hHours" inputmode="decimal" min="0" max="400" step="0.5"></div>
@@ -228,7 +246,8 @@
       <button class="primary" id="hGo">Save hours</button>
       <p class="fine">Saved to the ledger's Hours sheet on the next daily run.</p></div>`;
     const entSel = $("#slipEnt"), lineSel = $("#slipLine");
-    const fillLines = () => { lineSel.innerHTML = folders.map((f, i) => ({ f, i })).filter((x) => x.f.entity === entSel.value)
+    const fillLines = () => { const [, ent, per] = ents[+entSel.value];
+      lineSel.innerHTML = folders.map((f, i) => ({ f, i })).filter((x) => x.f.entity === ent && (x.f.person || "") === per)
       .map((x) => `<option value="${x.i}">${esc(label(x.f))}</option>`).join(""); };
     entSel.onchange = fillLines; fillLines();
     let file = null;
