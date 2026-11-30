@@ -230,7 +230,8 @@
     const label = (f) => (f.category === "Uncategorised" ? "Other / not sure" : f.category) + (f.property ? ` – ${f.property}` : "");
     const active = data.months.map((m, i) => ({ ...m, i })).filter((m) => m.active);
     view.innerHTML = `<h2>Capture a slip</h2><div class="card">
-      <label class="file-btn">Take photo or choose file<input type="file" id="slipFile" accept="image/*,application/pdf" capture="environment"></label>
+      <div class="file-row"><label class="file-btn">Scan with camera<input type="file" id="slipCam" accept="image/*" capture="environment"></label>
+      <label class="file-btn">Choose photo or PDF<input type="file" id="slipPick" accept="image/*,application/pdf"></label></div>
       <img id="slipPrev" class="preview" hidden alt="">
       <p class="fine" id="slipInfo"></p>
       <div class="field"><label>Who carries it</label><select id="slipEnt">${ents.map((e, i) => `<option value="${i}">${e[0]}</option>`).join("")}</select></div>
@@ -250,19 +251,28 @@
       lineSel.innerHTML = folders.map((f, i) => ({ f, i })).filter((x) => x.f.entity === ent && (x.f.person || "") === per)
       .map((x) => `<option value="${x.i}">${esc(label(x.f))}</option>`).join(""); };
     entSel.onchange = fillLines; fillLines();
-    let file = null;
-    $("#slipFile").onchange = async (e) => {
-      file = e.target.files[0] || null; $("#slipGo").disabled = !file;
+    let file = null, scanned = false;
+    const onPick = async (e) => {
+      const f0 = e.target.files[0] || null; e.target.value = "";
+      if (!f0) return;
+      let f = f0; scanned = false;
+      if (f0.type.startsWith("image/") && window.PFScan) {
+        const blob = await window.PFScan.open(f0);
+        if (!blob) return;                       // cancelled
+        f = new File([blob], "scan.jpg", { type: "image/jpeg" }); scanned = true;
+      }
+      file = f; $("#slipGo").disabled = false;
       const img = $("#slipPrev");
-      if (file && file.type.startsWith("image/")) { img.src = URL.createObjectURL(file); img.hidden = false; } else img.hidden = true;
-      $("#slipInfo").textContent = file ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB` : "";
+      if (file.type.startsWith("image/")) { img.src = URL.createObjectURL(file); img.hidden = false; } else img.hidden = true;
+      $("#slipInfo").textContent = `${scanned ? "Scanned" : file.name} · ${(file.size / 1024).toFixed(0)} KB`;
     };
+    $("#slipCam").onchange = onPick; $("#slipPick").onchange = onPick;
     $("#slipGo").onclick = async () => {
       const btn = $("#slipGo"); btn.disabled = true; btn.textContent = "Uploading…";
       try {
         const f = folders[+lineSel.value];
         let blob = file, ext = (file.name.split(".").pop() || "jpg").toLowerCase();
-        if (file.type.startsWith("image/")) { blob = await shrink(file); ext = "jpg"; }
+        if (file.type.startsWith("image/")) { blob = scanned ? file : await shrink(file); ext = "jpg"; }
         if (blob.size > 3.9 * 1024 * 1024) throw new Error("File is larger than 4 MB – take the photo again or use a smaller PDF.");
         const who = ((account && account.username) || "app").split("@")[0].replace(/[^A-Za-z0-9]/g, "");
         const note = $("#slipNote").value.trim().replace(/[^A-Za-z0-9 -]/g, "").replace(/\s+/g, "-").slice(0, 30);
