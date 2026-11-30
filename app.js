@@ -58,10 +58,10 @@
     try {
       const it = await (await graph(`/me/drive/root:/${encPath(C.ownerPath)}`)).json();
       f = { driveId: it.parentReference.driveId, itemId: it.id, how: "own OneDrive" };
-    } catch (e) { if (e.status !== 404) throw e; }
+    } catch (e) { if (![403, 404, 400].includes(e.status)) throw e; }   // not in this person's own OneDrive (or no OneDrive yet)
     if (!f) {
       try {
-        const sw = await (await graph(`/me/drive/sharedWithMe`)).json();
+        const sw = await (await graph(`/me/drive/sharedWithMe?allowexternal=true`)).json();
         const hit = (sw.value || []).find((x) => (x.name || "") === C.sharedName && x.remoteItem);
         if (hit) f = { driveId: hit.remoteItem.parentReference.driveId, itemId: hit.remoteItem.id, how: "shared with you" };
       } catch (e) { /* fall through */ }
@@ -70,8 +70,17 @@
       const link = prompt("Paste the OneDrive sharing link for the Pretorius_Finance folder (Leon can create it with Share → Copy link):");
       if (!link) throw new Error("No folder link given.");
       const b64 = btoa(unescape(encodeURIComponent(link.trim()))).replace(/=+$/, "").replace(/\//g, "_").replace(/\+/g, "-");
-      const it = await (await graph(`/shares/u!${b64}/driveItem`)).json();
-      f = { driveId: it.parentReference.driveId, itemId: it.id, how: "sharing link" };
+      let it;
+      try {
+        // redeemSharingLink grants this signed-in person lasting access through the link (needed for "specific people" links)
+        it = await (await graph(`/shares/u!${b64}/driveItem`, { headers: { Prefer: "redeemSharingLink" } })).json();
+      } catch (e) {
+        throw new Error(e.status === 403
+          ? "403 – this Microsoft account isn't allowed to open that link. Share the folder with this exact account (Can edit) and sign in with it."
+          : "opening the sharing link: " + e.message);
+      }
+      const rid = it.remoteItem || it;
+      f = { driveId: (rid.parentReference || it.parentReference).driveId, itemId: rid.id, how: "sharing link" };
     }
     localStorage.setItem(LS.folder, JSON.stringify(f));
     return f;
