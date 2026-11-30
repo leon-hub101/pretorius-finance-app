@@ -1,0 +1,293 @@
+/* Pretorius Finance – phone app. Reads _App/app_data.json from OneDrive, uploads slips and hours entries. */
+(() => {
+  "use strict";
+  const C = window.PF_CONFIG;
+  const GRAPH = "https://graph.microsoft.com/v1.0";
+  const LS = { folder: "pf.folder", data: "pf.data", tab: "pf.tab", month: "pf.month" };
+  const $ = (s, el = document) => el.querySelector(s);
+  const view = $("#view");
+  let pca, account, data = null, state = { tab: localStorage.getItem(LS.tab) || "home", month: null, ent: "Household", ytd: false };
+
+  // ---------------------------------------------------------------- helpers
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmt = new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR", maximumFractionDigits: 0 });
+  const R = (n) => fmt.format(Math.round(n || 0));
+  const sign = (n) => (n < -0.5 ? "neg" : n > 0.5 ? "pos" : "");
+  const sum = (a, b) => a + b;
+  function toast(msg, ms = 2600) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => (t.hidden = true), ms); }
+  function encPath(p) { return p.split("/").map(encodeURIComponent).join("/"); }
+
+  // ---------------------------------------------------------------- auth
+  async function initAuth() {
+    pca = new msal.PublicClientApplication({
+      auth: { clientId: C.clientId, authority: C.authority, redirectUri: location.origin + "/" },
+      cache: { cacheLocation: "localStorage" },
+    });
+    await pca.initialize();
+    const res = await pca.handleRedirectPromise().catch((e) => { $("#signinMsg").textContent = e.message; return null; });
+    account = (res && res.account) || pca.getAllAccounts()[0] || null;
+    if (account) pca.setActiveAccount(account);
+  }
+  async function token() {
+    try {
+      const r = await pca.acquireTokenSilent({ scopes: C.scopes, account });
+      return r.accessToken;
+    } catch (e) {
+      if (e instanceof msal.InteractionRequiredAuthError || e.errorCode === "no_tokens_found") {
+        await pca.acquireTokenRedirect({ scopes: C.scopes, account });
+      }
+      throw e;
+    }
+  }
+  async function graph(path, opts = {}) {
+    const t = await token();
+    const res = await fetch(path.startsWith("http") ? path : GRAPH + path, {
+      ...opts, headers: { Authorization: "Bearer " + t, ...(opts.headers || {}) },
+    });
+    if (!res.ok) { const err = new Error(`${res.status} ${res.statusText}`); err.status = res.status; throw err; }
+    return res;
+  }
+
+  // ---------------------------------------------------------------- folder
+  async function locateFolder(force = false) {
+    if (!force) { const f = JSON.parse(localStorage.getItem(LS.folder) || "null"); if (f) return f; }
+    let f = null;
+    try {
+      const it = await (await graph(`/me/drive/root:/${encPath(C.ownerPath)}`)).json();
+      f = { driveId: it.parentReference.driveId, itemId: it.id, how: "own OneDrive" };
+    } catch (e) { if (e.status !== 404) throw e; }
+    if (!f) {
+      try {
+        const sw = await (await graph(`/me/drive/sharedWithMe`)).json();
+        const hit = (sw.value || []).find((x) => (x.name || "") === C.sharedName && x.remoteItem);
+        if (hit) f = { driveId: hit.remoteItem.parentReference.driveId, itemId: hit.remoteItem.id, how: "shared with you" };
+      } catch (e) { /* fall through */ }
+    }
+    if (!f) {
+      const link = prompt("Paste the OneDrive sharing link for the Pretorius_Finance folder (Leon can create it with Share → Copy link):");
+      if (!link) throw new Error("No folder link given.");
+      const b64 = btoa(unescape(encodeURIComponent(link.trim()))).replace(/=+$/, "").replace(/\//g, "_").replace(/\+/g, "-");
+      const it = await (await graph(`/shares/u!${b64}/driveItem`)).json();
+      f = { driveId: it.parentReference.driveId, itemId: it.id, how: "sharing link" };
+    }
+    localStorage.setItem(LS.folder, JSON.stringify(f));
+    return f;
+  }
+  const itemPath = (f, rel) => `/drives/${f.driveId}/items/${f.itemId}:/${encPath(rel)}`;
+
+  // ---------------------------------------------------------------- data
+  async function loadData(showToast) {
+    const f = await locateFolder();
+    const res = await graph(itemPath(f, C.dataFile) + ":/content");
+    data = await res.json();
+    localStorage.setItem(LS.data, JSON.stringify(data));
+    if (showToast) toast("Data refreshed");
+    afterData();
+  }
+  function afterData() {
+    const sel = $("#month"); sel.hidden = false; $("#menuBtn").hidden = false; $("#tabs").hidden = false;
+    const active = data.months.map((m, i) => ({ ...m, i })).filter((m) => m.active);
+    const today = new Date(); const key = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
+    const saved = localStorage.getItem(LS.month);
+    let pick = active.find((m) => m.key === saved) || active.find((m) => m.key === key) || active[active.length - 1];
+    sel.innerHTML = active.map((m) => `<option value="${m.i}">${esc(m.label)}</option>`).join("");
+    state.month = pick ? pick.i : 0; sel.value = state.month;
+    $("#stamp").textContent = `Data written by the daily run: ${new Date(data.generated).toLocaleString("en-ZA")}`;
+    render();
+  }
+  const firstActive = () => data.months.findIndex((m) => m.active);
+  const pickVal = (arr) => state.ytd ? arr.slice(Math.max(0, firstActive()), state.month + 1).reduce(sum, 0) : arr[state.month] || 0;
+
+  // ---------------------------------------------------------------- views
+  function render() {
+    document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === state.tab));
+    ({ home, budgets, add, accounts, review }[state.tab] || home)();
+    window.scrollTo(0, 0);
+  }
+  function staleNote() {
+    const age = (Date.now() - new Date(data.generated).getTime()) / 36e5;
+    return age > 36 ? `<div class="stale">These figures are from ${new Date(data.generated).toLocaleDateString("en-ZA")} – the daily run hasn't updated them since. Is the PC on?</div>` : "";
+  }
+
+  function home() {
+    const m = state.month, b = data.cash.budget, a = data.cash.actual;
+    const s3 = (x) => x.s3Income[m] - x.s3Costs[m] - (x.mansioCosts[m] - x.mansioIncome[m]);
+    const card = (title, sub, rows) => `<div class="card"><div class="head"><span class="title">${title}</span><span class="sub">${sub}</span></div>
+      <div class="cols"><span class="hdr"></span><span class="hdr r">Budget</span><span class="hdr r">Actual</span>
+      ${rows.map(([k, bv, av, tot]) => `<span class="${tot ? "k total" : "k"}" style="${tot ? "font-weight:600" : "color:var(--soft)"}">${k}</span>
+        <span class="r num ${tot ? sign(bv) : ""}">${R(bv)}</span><span class="r num ${tot ? sign(av) : ""}">${R(av)}</span>`).join("")}</div></div>`;
+    view.innerHTML = staleNote() + `<p class="eyebrow">${esc(data.months[m].label)}</p><h2>How the money moved</h2>` +
+      card("S3RVE", "Capitec · card 5655", [
+        ["Income", b.s3Income[m], a.s3Income[m]], ["S3RVE lines", -b.s3Costs[m], -a.s3Costs[m]],
+        ["Mansio's net", b.mansioIncome[m] - b.mansioCosts[m], a.mansioIncome[m] - a.mansioCosts[m]],
+        ["Left in S3RVE", s3(b), s3(a), true]]) +
+      card("Leon", "Discovery 3308", [["Take-home", b.leonIn[m], a.leonIn[m]], ["Spent", -b.leonOut[m], -a.leonOut[m]],
+        ["Left", b.leonIn[m] - b.leonOut[m], a.leonIn[m] - a.leonOut[m], true]]) +
+      card("Marzelle", "Discovery", [["Take-home", b.marzIn[m], a.marzIn[m]], ["Spent", -b.marzOut[m], -a.marzOut[m]],
+        ["Left", b.marzIn[m] - b.marzOut[m], a.marzIn[m] - a.marzOut[m], true]]) +
+      card("Mansio", "Capitec", [["Income", b.mansioIncome[m], a.mansioIncome[m]], ["Mansio lines", -b.mansioCosts[m], -a.mansioCosts[m]],
+        ["Net", b.mansioIncome[m] - b.mansioCosts[m], a.mansioIncome[m] - a.mansioCosts[m], true]]) +
+      `<p class="fine">${data.counts.review} to review · ${data.counts.pending} slips waiting for a bank line · ${data.counts.transactions} transactions in the ledger.</p>`;
+  }
+
+  function budgets() {
+    const ent = state.ent;
+    const lines = data.lines.filter((l) => l.entity === ent && (l.type === "Income" || l.type === "Expense"));
+    let groups;
+    if (ent === "Household") groups = [["Take-home", (l) => l.type === "Income"], ["Paid by Leon", (l) => l.type === "Expense" && l.paidBy === "Leon"],
+      ["Paid by Marzelle", (l) => l.type === "Expense" && l.paidBy === "Marzelle"], ["Not on the budget", (l) => l.type === "Expense" && !l.paidBy]];
+    else if (ent === "S3RVE") groups = [["Income", (l) => l.type === "Income"], ["S3RVE lines", (l) => l.type === "Expense" && l.paidBy], ["Not on the budget", (l) => l.type === "Expense" && !l.paidBy]];
+    else { const props = [...new Set(lines.map((l) => l.property || "Mansio General"))];
+      groups = [["Income", (l) => l.type === "Income"], ...props.map((p) => [p, (l) => l.type === "Expense" && (l.property || "Mansio General") === p])]; }
+    const row = (l) => {
+      const bv = pickVal(l.budget), av = pickVal(l.actual), inc = l.type === "Income";
+      if (!bv && !av) return "";
+      const left = bv - av, pct = bv ? Math.min(100, (av / bv) * 100) : 100;
+      const over = !inc && av > bv + 0.5;
+      return `<div class="line"><div class="top-row"><span class="name ${l.paidBy === "Marzelle" ? "purple" : ""}">${esc(l.line)}</span>
+        <span class="num">${R(av)} <span class="fine">/ ${R(bv)}</span></span></div>
+        <div class="meter ${over ? "over" : inc ? "inc" : ""}"><i style="width:${pct.toFixed(1)}%"></i></div>
+        <div class="meta"><span>${inc ? (av >= bv ? "Received" : "Still to come") : over ? "Over budget" : state.ytd ? "Envelope left" : "Left this month"}</span>
+        <span class="num ${inc ? "" : sign(left)}">${R(inc ? av - bv : left)}</span></div></div>`;
+    };
+    let html = `<div class="seg">${["Household", "S3RVE", "Mansio"].map((e) => `<button data-ent="${e}" class="${e === ent ? "on" : ""}">${e}</button>`).join("")}</div>
+      <div class="toggle"><label><input type="radio" name="per" value="m" ${state.ytd ? "" : "checked"}> ${esc(data.months[state.month].label)}</label>
+      <label><input type="radio" name="per" value="y" ${state.ytd ? "checked" : ""}> Year to date</label></div>`;
+    for (const [title, fn] of groups) {
+      const ls = lines.filter(fn); const body = ls.map(row).join("");
+      if (!body) continue;
+      const tb = ls.map((l) => pickVal(l.budget)).reduce(sum, 0), ta = ls.map((l) => pickVal(l.actual)).reduce(sum, 0);
+      html += `<h3>${esc(title)} · <span class="num">${R(ta)} / ${R(tb)}</span></h3>${body}`;
+    }
+    view.innerHTML = html;
+    view.querySelectorAll(".seg button").forEach((b) => (b.onclick = () => { state.ent = b.dataset.ent; budgets(); }));
+    view.querySelectorAll("input[name=per]").forEach((r) => (r.onchange = () => { state.ytd = r.value === "y"; budgets(); }));
+  }
+
+  function accounts() {
+    const by = (o) => data.balances.filter((b) => b.owner === o);
+    const block = (o) => { const bs = by(o); if (!bs.length) return "";
+      return `<h3>${o}</h3>` + bs.map((b) => `<div class="kv"><span class="k">${esc(b.account)}${b.person ? ` · ${esc(b.person)}` : ""}</span><span class="num">${R(b.balance)}</span></div>`).join(""); };
+    view.innerHTML = staleNote() + `<h2>Accounts</h2><p class="fine">Opening balance on Settings plus every imported bank line.</p>
+      <div class="card">${block("S3RVE")}${block("Mansio")}${block("Household")}</div>
+      <h2>Loans between you</h2><div class="card">${data.loans.map((l) => `<div class="kv"><span class="k">${esc(l.meaning)}</span><span class="num">${l.amount ? R(l.amount) : "–"}</span></div>`).join("")}</div>
+      <h2>Axnosis hours</h2><div class="card"><div class="cols"><span class="hdr">Month</span><span class="hdr r">Hours</span><span class="hdr r">Invoice</span>
+      ${data.hours.map((h, i) => data.months[i].active ? `<span>${esc(data.months[i].label)}</span><span class="r num">${h.hours ?? `<span class="fine">${h.planned} plan</span>`}</span><span class="r num">${R(h.invoice)}</span>` : "").join("")}</div></div>`;
+  }
+
+  function review() {
+    const items = data.review;
+    view.innerHTML = `<h2>To review</h2><p class="fine">Fix these in the ledger (Transactions sheet). Editing from the phone comes in a later version.</p>` +
+      (items.length ? `<div class="list">${items.map((t) => `<div class="item"><div class="a"><span>${esc(t.desc)}</span><span class="num ${sign(t.amount)}">${R(t.amount)}</span></div>
+        <div class="b"><span>${esc(t.date)} · ${esc(t.account || "")} · ${esc(t.entity)} / ${esc(t.category)}</span><span class="pill ${esc(t.status)}">${esc(t.status)}</span></div></div>`).join("")}</div>`
+        : `<div class="empty">Nothing waiting. Well done.</div>`) +
+      `<h2 style="margin-top:26px">Recent</h2><div class="list">${data.recent.slice(0, 30).map((t) => `<div class="item"><div class="a"><span>${esc(t.desc)}</span><span class="num ${sign(t.amount)}">${R(t.amount)}</span></div>
+        <div class="b"><span>${esc(t.date)} · ${esc(t.entity)} / ${esc(t.category)}</span><span>${esc(t.person || "")}</span></div></div>`).join("") || `<div class="empty">No transactions yet.</div>`}</div>`;
+  }
+
+  // ---------------------------------------------------------------- add: slips + hours
+  function add() {
+    const ents = ["S3RVE", "Household", "Mansio"];
+    const folders = data.slipFolders;
+    const label = (f) => (f.category === "Uncategorised" ? "Other / not sure" : f.category) + (f.property ? ` – ${f.property}` : "");
+    const active = data.months.map((m, i) => ({ ...m, i })).filter((m) => m.active);
+    view.innerHTML = `<h2>Capture a slip</h2><div class="card">
+      <label class="file-btn">Take photo or choose file<input type="file" id="slipFile" accept="image/*,application/pdf" capture="environment"></label>
+      <img id="slipPrev" class="preview" hidden alt="">
+      <p class="fine" id="slipInfo"></p>
+      <div class="field"><label>Who carries it</label><select id="slipEnt">${ents.map((e) => `<option>${e}</option>`).join("")}</select></div>
+      <div class="field"><label>Budget line</label><select id="slipLine"></select></div>
+      <div class="field"><label>Note (optional)</label><input type="text" id="slipNote" maxlength="40" placeholder="e.g. braai wood"></div>
+      <button class="primary" id="slipGo" disabled>Upload slip</button>
+      <p class="fine">Card 5655 purchases are S3RVE's (or Mansio's for Beethoven items). The daily run reads the slip and matches it to the bank line.</p></div>
+      <h2>Log Axnosis hours</h2><div class="card">
+      <div class="field"><label>Month</label><select id="hMonth">${active.map((m) => `<option value="${m.i}">${esc(m.label)}</option>`).join("")}</select></div>
+      <div class="field"><label>Hours worked</label><input type="number" id="hHours" inputmode="decimal" min="0" max="400" step="0.5"></div>
+      <div class="field"><label>Invoice number (optional)</label><input type="text" id="hInv" maxlength="20" placeholder="2027-005"></div>
+      <div class="calc" id="hCalc">–</div>
+      <button class="primary" id="hGo">Save hours</button>
+      <p class="fine">Saved to the ledger's Hours sheet on the next daily run.</p></div>`;
+    const entSel = $("#slipEnt"), lineSel = $("#slipLine");
+    const fillLines = () => { lineSel.innerHTML = folders.map((f, i) => ({ f, i })).filter((x) => x.f.entity === entSel.value)
+      .map((x) => `<option value="${x.i}">${esc(label(x.f))}</option>`).join(""); };
+    entSel.onchange = fillLines; fillLines();
+    let file = null;
+    $("#slipFile").onchange = async (e) => {
+      file = e.target.files[0] || null; $("#slipGo").disabled = !file;
+      const img = $("#slipPrev");
+      if (file && file.type.startsWith("image/")) { img.src = URL.createObjectURL(file); img.hidden = false; } else img.hidden = true;
+      $("#slipInfo").textContent = file ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB` : "";
+    };
+    $("#slipGo").onclick = async () => {
+      const btn = $("#slipGo"); btn.disabled = true; btn.textContent = "Uploading…";
+      try {
+        const f = folders[+lineSel.value];
+        let blob = file, ext = (file.name.split(".").pop() || "jpg").toLowerCase();
+        if (file.type.startsWith("image/")) { blob = await shrink(file); ext = "jpg"; }
+        if (blob.size > 3.9 * 1024 * 1024) throw new Error("File is larger than 4 MB – take the photo again or use a smaller PDF.");
+        const who = ((account && account.username) || "app").split("@")[0].replace(/[^A-Za-z0-9]/g, "");
+        const note = $("#slipNote").value.trim().replace(/[^A-Za-z0-9 -]/g, "").replace(/\s+/g, "-").slice(0, 30);
+        const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15);
+        const name = `${stamp}_${who}${note ? "_" + note : ""}.${ext}`;
+        const folder = await locateFolder();
+        await graph(itemPath(folder, `${f.folder}/${name}`) + ":/content", { method: "PUT", headers: { "Content-Type": blob.type || "application/octet-stream" }, body: blob });
+        toast("Slip uploaded – it will be captured on the next run"); add();
+      } catch (err) { toast("Upload failed: " + err.message, 4000); btn.disabled = false; btn.textContent = "Upload slip"; }
+    };
+    const calc = () => { const i = +$("#hMonth").value, h = parseFloat($("#hHours").value);
+      const rate = data.hours[i].rate; $("#hCalc").textContent = isNaN(h) ? `R${rate}/h` : `${h} h × R${rate} = ${R(h * rate)}`; };
+    $("#hMonth").onchange = calc; $("#hHours").oninput = calc; calc();
+    $("#hGo").onclick = async () => {
+      const i = +$("#hMonth").value, h = parseFloat($("#hHours").value);
+      if (isNaN(h) || h < 0 || h > 400) { toast("Enter the hours (0–400)"); return; }
+      const msg = { type: "hours", month: data.months[i].key, hours: h, invoice: $("#hInv").value.trim(), by: account ? account.username : "", at: new Date().toISOString() };
+      try {
+        const folder = await locateFolder();
+        const name = `${C.inbox}/hours_${msg.month}_${Date.now()}.json`;
+        await graph(itemPath(folder, name) + ":/content", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(msg) });
+        toast(`Saved ${h} h for ${data.months[i].label}`); $("#hHours").value = ""; calc();
+      } catch (err) { toast("Save failed: " + err.message, 4000); }
+    };
+  }
+  async function shrink(file, max = 1800, q = 0.82) {
+    const img = await createImageBitmap(file).catch(() => null);
+    if (!img) return file;
+    const s = Math.min(1, max / Math.max(img.width, img.height));
+    const c = document.createElement("canvas"); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise((r) => c.toBlob((b) => r(b || file), "image/jpeg", q));
+  }
+
+  // ---------------------------------------------------------------- wiring
+  function wire() {
+    $("#signinBtn").onclick = () => pca.loginRedirect({ scopes: C.scopes, prompt: "select_account" });
+    document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => { state.tab = b.dataset.tab; localStorage.setItem(LS.tab, state.tab); render(); }));
+    $("#month").onchange = (e) => { state.month = +e.target.value; localStorage.setItem(LS.month, data.months[state.month].key); render(); };
+    $("#menuBtn").onclick = () => { $("#who").textContent = account ? `Signed in as ${account.username}` : "";
+      const f = JSON.parse(localStorage.getItem(LS.folder) || "null"); $("#where").textContent = f ? `Folder: ${f.how}` : ""; $("#menu").showModal(); };
+    $("#closeMenu").onclick = () => $("#menu").close();
+    $("#refreshBtn").onclick = async () => { $("#menu").close(); try { await loadData(true); } catch (e) { toast("Refresh failed: " + e.message, 4000); } };
+    $("#relocateBtn").onclick = async () => { $("#menu").close(); try { await locateFolder(true); await loadData(true); } catch (e) { toast(e.message, 4000); } };
+    $("#signoutBtn").onclick = async () => {
+      Object.values(LS).forEach((k) => localStorage.removeItem(k));
+      if ("caches" in window) (await caches.keys()).forEach((k) => caches.delete(k));
+      await pca.logoutRedirect({ account, postLogoutRedirectUri: location.origin + "/" });
+    };
+  }
+
+  async function start() {
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+    if (!window.msal) { $("#signinMsg").textContent = "Sign-in library failed to load."; return; }
+    if (C.clientId.startsWith("00000000")) { $("#signinMsg").textContent = "App not configured yet: add the Entra client ID to config.js."; }
+    await initAuth(); wire();
+    if (!account) return;
+    $("#signin").innerHTML = `<p class="eyebrow">Loading</p><h1>One moment…</h1>`;
+    const cached = localStorage.getItem(LS.data);
+    if (cached) { data = JSON.parse(cached); afterData(); }
+    try { await loadData(false); }
+    catch (e) { if (!data) view.innerHTML = `<section class="signin"><h1>Couldn't load the books</h1><p class="fine">${esc(e.message)}</p><button class="primary" id="retryBtn">Try again</button></section>`;
+        if (!data) $("#retryBtn").onclick = () => location.reload();
+      else toast("Offline – showing the last saved figures", 3500); }
+  }
+  start();
+})();

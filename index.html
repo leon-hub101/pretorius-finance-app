@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en-ZA">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#F5F0E6">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Pretorius">
+  <title>Pretorius Finance</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="mono">P<span class="bar"></span>F</span>
+      <span class="word">PRETORIUS&nbsp;FINANCE</span>
+    </div>
+    <div class="top-right">
+      <select id="month" aria-label="Month" hidden></select>
+      <button id="menuBtn" class="icon-btn" aria-label="Menu" hidden>☰</button>
+    </div>
+  </header>
+
+  <main id="view" aria-live="polite">
+    <section class="signin" id="signin">
+      <p class="eyebrow">Household · S3RVE · Mansio</p>
+      <h1>The family books,<br>in your pocket.</h1>
+      <button id="signinBtn" class="primary">Sign in with Microsoft</button>
+      <p class="fine" id="signinMsg"></p>
+    </section>
+  </main>
+
+  <nav class="tabs" id="tabs" hidden>
+    <button data-tab="home" class="on">Home</button>
+    <button data-tab="budgets">Budgets</button>
+    <button data-tab="add" class="add">＋</button>
+    <button data-tab="accounts">Accounts</button>
+    <button data-tab="review">Review</button>
+  </nav>
+
+  <dialog id="menu">
+    <h2>Settings</h2>
+    <p class="fine" id="who"></p>
+    <p class="fine" id="where"></p>
+    <p class="fine" id="stamp"></p>
+    <div class="row-btns">
+      <button id="refreshBtn">Refresh data</button>
+      <button id="relocateBtn">Find folder again</button>
+    </div>
+    <button id="signoutBtn" class="danger">Sign out and clear this phone</button>
+    <button id="closeMenu" class="link">Close</button>
+  </dialog>
+
+  <div id="toast" role="status" hidden></div>
+
+  <script src="/config.js"></script>
+  <script src="/vendor/msal-browser.min.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
