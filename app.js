@@ -239,6 +239,11 @@
       <div class="field"><label>Note (optional)</label><input type="text" id="slipNote" maxlength="40" placeholder="e.g. braai wood"></div>
       <button class="primary" id="slipGo" disabled>Upload slip</button>
       <p class="fine">Card 5655 purchases are S3RVE's (or Mansio's for Beethoven items). Leon / Marzelle: whoever paid. Your own things (clothes, personal items) go on Personal. The daily run reads the slip and matches it to the bank line.</p></div>
+      <h2>Upload a bank statement</h2><div class="card">
+      <div class="field"><label>Account</label><select id="stAcct">${data.balances.filter((b) => b.importFolder).map((b) => `<option value="${esc(b.importFolder)}">${esc(b.account)}${b.person ? " · " + esc(b.person) : ""}</option>`).join("")}</select></div>
+      <label class="file-btn">Choose CSV or PDF<input type="file" id="stFile" accept=".csv,text/csv,application/pdf,.pdf"></label>
+      <p class="fine" id="stInfo">Export from your banking app for 1 Nov 2026 onwards. Overlapping dates are fine – duplicates are skipped.</p>
+      <button class="primary" id="stGo" disabled>Upload statement</button></div>
       <h2>Log Axnosis hours</h2><div class="card">
       <div class="field"><label>Month</label><select id="hMonth">${active.map((m) => `<option value="${m.i}">${esc(m.label)}</option>`).join("")}</select></div>
       <div class="field"><label>Hours worked</label><input type="number" id="hHours" inputmode="decimal" min="0" max="400" step="0.5"></div>
@@ -282,6 +287,22 @@
         await graph(itemPath(folder, `${f.folder}/${name}`) + ":/content", { method: "PUT", headers: { "Content-Type": blob.type || "application/octet-stream" }, body: blob });
         toast("Slip uploaded – it will be captured on the next run"); add();
       } catch (err) { toast("Upload failed: " + err.message, 4000); btn.disabled = false; btn.textContent = "Upload slip"; }
+    };
+    let stFile = null;
+    $("#stFile").onchange = (e) => { stFile = e.target.files[0] || null; $("#stGo").disabled = !stFile;
+      $("#stInfo").textContent = stFile ? `${stFile.name} · ${(stFile.size / 1024).toFixed(0)} KB` : ""; };
+    $("#stGo").onclick = async () => {
+      const btn = $("#stGo"); btn.disabled = true; btn.textContent = "Uploading…";
+      try {
+        if (stFile.size > 3.9 * 1024 * 1024) throw new Error("File is larger than 4 MB.");
+        const ext = (stFile.name.split(".").pop() || "csv").toLowerCase().replace(/[^a-z]/g, "");
+        const base = stFile.name.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 60);
+        const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15);
+        const folder = await locateFolder();
+        await graph(itemPath(folder, `${$("#stAcct").value}/${base}_${stamp}.${ext}`) + ":/content",
+          { method: "PUT", headers: { "Content-Type": stFile.type || "text/csv" }, body: stFile });
+        toast("Statement uploaded – imported on the next run"); add();
+      } catch (err) { toast("Upload failed: " + err.message, 4000); btn.disabled = false; btn.textContent = "Upload statement"; }
     };
     const calc = () => { const i = +$("#hMonth").value, h = parseFloat($("#hHours").value);
       const rate = data.hours[i].rate; $("#hCalc").textContent = isNaN(h) ? `R${rate}/h` : `${h} h × R${rate} = ${R(h * rate)}`; };
