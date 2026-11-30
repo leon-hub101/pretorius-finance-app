@@ -13,7 +13,7 @@
     { "route": "/index.html", "headers": { "Cache-Control": "no-cache" } }
   ],
   "globalHeaders": {
-    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://graph.microsoft.com https://login.microsoftonline.com https://login.live.com https://*.1drv.com https://*.livefilestore.com https://*.onedrive.com https://*.sharepoint.com; frame-src https://login.microsoftonline.com https://login.live.com; base-uri 'self'; form-action 'self' https://login.microsoftonline.com https://login.live.com",
+    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://graph.microsoft.com https://login.microsoftonline.com https://login.live.com https://*.1drv.com https://*.livefilestore.com https://*.onedrive.com https://*.sharepoint.com https://*.microsoftpersonalcontent.com https://*.svc.ms; frame-src https://login.microsoftonline.com https://login.live.com; base-uri 'self'; form-action 'self' https://login.microsoftonline.com https://login.live.com",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",
     "Permissions-Policy": "geolocation=(), microphone=()"

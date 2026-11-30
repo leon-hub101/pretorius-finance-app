@@ -41,9 +41,12 @@
   }
   async function graph(path, opts = {}) {
     const t = await token();
-    const res = await fetch(path.startsWith("http") ? path : GRAPH + path, {
-      ...opts, headers: { Authorization: "Bearer " + t, ...(opts.headers || {}) },
-    });
+    let res;
+    try {
+      res = await fetch(path.startsWith("http") ? path : GRAPH + path, {
+        ...opts, headers: { Authorization: "Bearer " + t, ...(opts.headers || {}) },
+      });
+    } catch (e) { throw new Error(`network error calling Microsoft Graph (${e.message})`); }
     if (!res.ok) { const err = new Error(`${res.status} ${res.statusText}`); err.status = res.status; throw err; }
     return res;
   }
@@ -77,8 +80,16 @@
 
   // ---------------------------------------------------------------- data
   async function loadData(showToast) {
-    const f = await locateFolder();
-    const res = await graph(itemPath(f, C.dataFile) + ":/content");
+    let f;
+    try { f = await locateFolder(); } catch (e) { throw new Error("Finding the Pretorius_Finance folder: " + e.message); }
+    let meta;
+    try { meta = await (await graph(itemPath(f, C.dataFile) + "?select=id,size,lastModifiedDateTime,@microsoft.graph.downloadUrl")).json(); }
+    catch (e) { if (e.status === 404) localStorage.removeItem(LS.folder); throw new Error("Reading app_data.json details: " + e.message); }
+    const url = meta["@microsoft.graph.downloadUrl"];
+    if (!url) throw new Error("OneDrive gave no download link for app_data.json.");
+    let res;
+    try { res = await fetch(url, { cache: "no-store" }); } catch (e) { throw new Error("Downloading app_data.json: " + e.message); }
+    if (!res.ok) throw new Error(`Downloading app_data.json: ${res.status}`);
     data = await res.json();
     localStorage.setItem(LS.data, JSON.stringify(data));
     if (showToast) toast("Data refreshed");
