@@ -109,8 +109,12 @@
     const sel = $("#month"); sel.hidden = false; $("#menuBtn").hidden = false; $("#tabs").hidden = false;
     const active = data.months.map((m, i) => ({ ...m, i })).filter((m) => m.active);
     const today = new Date(); const key = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
-    const saved = localStorage.getItem(LS.month);
-    let pick = active.find((m) => m.key === saved) || active.find((m) => m.key === key) || active[active.length - 1];
+    const saved = sessionStorage.getItem(LS.month);
+    // open on this month once it has bank lines; until then (e.g. 1st of the month) open on the latest month that has them
+    const hasTx = (i) => (data.lines || []).some((l) => Math.abs((l.actual || [])[i] || 0) > 0.005);
+    const withTx = active.filter((m) => hasTx(m.i));
+    const cur = active.find((m) => m.key === key);
+    let pick = active.find((m) => m.key === saved) || (cur && hasTx(cur.i) ? cur : withTx[withTx.length - 1]) || cur || active[active.length - 1];
     sel.innerHTML = active.map((m) => `<option value="${m.i}">${esc(m.label)}</option>`).join("");
     state.month = pick ? pick.i : 0; sel.value = state.month;
     $("#stamp").textContent = `Data written by the daily run: ${new Date(data.generated).toLocaleString("en-ZA")}`;
@@ -332,7 +336,7 @@
   function wire() {
     $("#signinBtn").onclick = () => pca.loginRedirect({ scopes: C.scopes, prompt: "select_account" });
     document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => { state.tab = b.dataset.tab; localStorage.setItem(LS.tab, state.tab); render(); }));
-    $("#month").onchange = (e) => { state.month = +e.target.value; localStorage.setItem(LS.month, data.months[state.month].key); render(); };
+    $("#month").onchange = (e) => { state.month = +e.target.value; sessionStorage.setItem(LS.month, data.months[state.month].key); render(); };
     $("#menuBtn").onclick = () => { $("#who").textContent = account ? `Signed in as ${account.username}` : "";
       const f = JSON.parse(localStorage.getItem(LS.folder) || "null"); $("#where").textContent = f ? `Folder: ${f.how}` : ""; $("#menu").showModal(); };
     $("#closeMenu").onclick = () => $("#menu").close();
