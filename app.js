@@ -15,12 +15,16 @@
   const R = (n) => fmt.format(Math.round(n || 0));
   const sign = (n) => (n < -0.5 ? "neg" : n > 0.5 ? "pos" : "");
   const sum = (a, b) => a + b;
-  // account name plus the last 4 digits of its number, unless the name already shows them ("Discovery Marzelle 7820")
+  // short, uniform account label: bank abbreviation, last 4 digits, owner – "Disc 7820 · Marzelle", "Cap 5425 · S3RVE"
+  const BANKS = [[/capitec/i, "Cap"], [/discovery/i, "Disc"], [/nedbank/i, "Ned"], [/airbnb/i, "Airbnb"], [/cash/i, "Cash"]];
+  function acctOwner(name) { const b = data && (data.balances || []).find((x) => x.account === name); return b ? (b.person || b.owner || "") : ""; }
   function acctLabel(name) {
     const b = data && (data.balances || []).find((x) => x.account === name);
-    const d = b ? ((String(b.number || "").match(/\d{4,}/) || [""])[0]) : "";
-    const l4 = d.length >= 4 ? d.slice(-4) : "";
-    return l4 && !String(name).includes(l4) ? `${name} ${l4}` : String(name || "");
+    if (!b) return String(name || "");
+    const bank = (BANKS.find(([re]) => re.test(b.account)) || [null, b.account])[1];
+    const l4 = ((String(b.number || "").match(/\d{4,}/) || [""])[0]).slice(-4);
+    const who = b.person || b.owner || "";
+    return [bank, l4].filter(Boolean).join(" ") + (who ? ` · ${who}` : "");
   }
   function toast(msg, ms = 2600) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => (t.hidden = true), ms); }
   function encPath(p) { return p.split("/").map(encodeURIComponent).join("/"); }
@@ -216,7 +220,7 @@
   function accounts() {
     const by = (o) => data.balances.filter((b) => b.owner === o);
     const block = (o) => { const bs = by(o); if (!bs.length) return "";
-      return `<h3>${o}</h3>` + bs.map((b) => `<div class="kv"><span class="k">${esc(acctLabel(b.account))}${b.person ? ` · ${esc(b.person)}` : ""}</span><span class="num">${R(b.balance)}</span></div>`).join(""); };
+      return `<h3>${o}</h3>` + bs.map((b) => `<div class="kv"><span class="k">${esc(acctLabel(b.account))}</span><span class="num">${R(b.balance)}</span></div>`).join(""); };
     view.innerHTML = staleNote() + `<h2>Accounts</h2><p class="fine">Opening balance on Settings plus every imported bank line.</p>
       <div class="card">${block("S3RVE")}${block("Mansio")}${block("Household")}</div>
       <h2>Loans between you</h2><div class="card">${data.loans.map((l) => `<div class="kv"><span class="k">${esc(l.meaning)}</span><span class="num">${l.amount ? R(l.amount) : "–"}</span></div>`).join("")}</div>
@@ -240,7 +244,7 @@
     view.innerHTML = `<h2>To review</h2><p class="fine">Tap a line to say what it was. Answers are applied on the next run; tick “always” to make a rule for next month too.</p>` +
       (items.length ? `<div class="list">${items.map((t) => { const a = done[t.id];
         return `<div class="item tap" data-id="${esc(t.id)}"><div class="a"><span>${esc(t.desc)}</span><span class="num ${sign(t.amount)}">${R(t.amount)}</span></div>
-        <div class="b"><span>${esc(t.date)} · ${esc(acctLabel(t.account || ""))}${t.person ? " · " + esc(t.person) : ""}</span>${a ? `<span class="pill Answered">Answered: ${esc(a.category)}</span>` : `<span class="pill ${esc(t.status)}">${esc(t.status)}</span>`}</div>
+        <div class="b"><span>${esc(t.date)} · ${esc(acctLabel(t.account || ""))}${t.person && t.person !== acctOwner(t.account) ? " · by " + esc(t.person) : ""}</span>${a ? `<span class="pill Answered">Answered: ${esc(a.category)}</span>` : `<span class="pill ${esc(t.status)}">${esc(t.status)}</span>`}</div>
         <div class="answer" hidden></div></div>`; }).join("")}</div>`
         : `<div class="empty">Nothing waiting. Well done.</div>`) +
       `<h2 style="margin-top:26px">Recent</h2><div class="list">${data.recent.slice(0, 30).map((t) => `<div class="item"><div class="a"><span>${esc(t.desc)}</span><span class="num ${sign(t.amount)}">${R(t.amount)}</span></div>
@@ -303,7 +307,7 @@
       <button class="primary" id="slipGo" disabled>Upload slip</button>
       <p class="fine">Card 5655 purchases are S3RVE's (or Mansio's for Beethoven items). Leon / Marzelle: whoever paid. Your own things (clothes, personal items) go on Personal. The daily run reads the slip and matches it to the bank line.</p></div>
       <h2>Upload a bank statement</h2><div class="card">
-      <div class="field"><label>Account</label><select id="stAcct">${data.balances.filter((b) => b.importFolder).map((b) => `<option value="${esc(b.importFolder)}">${esc(acctLabel(b.account))}${b.person ? " · " + esc(b.person) : ""}</option>`).join("")}</select></div>
+      <div class="field"><label>Account</label><select id="stAcct">${data.balances.filter((b) => b.importFolder).map((b) => `<option value="${esc(b.importFolder)}">${esc(acctLabel(b.account))}</option>`).join("")}</select></div>
       <label class="file-btn">Choose CSV or PDF<input type="file" id="stFile" accept=".csv,text/csv,application/pdf,.pdf"></label>
       <p class="fine" id="stInfo">Export from your banking app for 1 Nov 2026 onwards. Overlapping dates are fine – duplicates are skipped.</p>
       <button class="primary" id="stGo" disabled>Upload statement</button></div>
