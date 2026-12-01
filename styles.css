@@ -119,3 +119,10 @@ body.noscroll { overflow: hidden; }
   background: rgba(17,17,17,.35); touch-action: none; }
 .scan-out { flex: 1; display: flex; align-items: center; justify-content: center; padding: 8px 16px; overflow: auto; }
 .scan-out canvas { max-width: 100%; max-height: 100%; background: #fff; }
+
+/* review answers */
+.item.tap .a, .item.tap .b { cursor: pointer; }
+.answer { margin-top: 12px; padding-top: 12px; border-top: 1px dashed rgba(0,0,0,.15); }
+.answer .check { display: block; font-size: 14px; margin: 10px 0 14px; line-height: 1.6; }
+.answer .check .aKw { width: 9em; padding: 4px 6px; font: inherit; border: 1px solid rgba(0,0,0,.25); border-radius: 6px; background: transparent; }
+.pill.Answered { background: #e8efe4; color: #2f5d2a; }

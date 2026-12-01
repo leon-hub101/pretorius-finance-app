@@ -217,14 +217,66 @@
       ${data.hours.map((h, i) => data.months[i].active ? `<span>${esc(data.months[i].label)}</span><span class="r num">${h.hours ?? `<span class="fine">${h.planned} plan</span>`}</span><span class="r num">${R(h.invoice)}</span>` : "").join("")}</div></div>`;
   }
 
+  // ---------------------------------------------------------------- review: answer from the phone
+  const ANS = "pf.answered";
+  const answered = () => { try { return JSON.parse(localStorage.getItem(ANS) || "{}"); } catch (e) { return {}; } };
+  function suggestKeyword(desc) {
+    let d = String(desc || "").replace(/^(Apple Pay|POS Purchase|Card on file|Online|External Payment:|Immediate Payment:|Payment Received:)\s*/i, "")
+      .replace(/^(Yoco|S2S|HPY|PP|EPC|AP|DL|PAYFAST)\s*\*\s*/i, "").replace(/\|.*$/, "");
+    const words = d.split(/\s+/).filter((w) => /[A-Za-z]{2,}/.test(w));
+    return (words[0] || "").length >= 5 ? words[0] : words.slice(0, 2).join(" ");
+  }
   function review() {
+    const done = answered(), open = new Set(data.review.map((t) => t.id));
+    Object.keys(done).forEach((k) => { if (!open.has(k)) delete done[k]; }); localStorage.setItem(ANS, JSON.stringify(done));
     const items = data.review;
-    view.innerHTML = `<h2>To review</h2><p class="fine">Fix these in the ledger (Transactions sheet). Editing from the phone comes in a later version.</p>` +
-      (items.length ? `<div class="list">${items.map((t) => `<div class="item"><div class="a"><span>${esc(t.desc)}</span><span class="num ${sign(t.amount)}">${R(t.amount)}</span></div>
-        <div class="b"><span>${esc(t.date)} · ${esc(t.account || "")} · ${esc(t.entity)} / ${esc(t.category)}</span><span class="pill ${esc(t.status)}">${esc(t.status)}</span></div></div>`).join("")}</div>`
+    view.innerHTML = `<h2>To review</h2><p class="fine">Tap a line to say what it was. Answers are applied on the next run; tick “always” to make a rule for next month too.</p>` +
+      (items.length ? `<div class="list">${items.map((t) => { const a = done[t.id];
+        return `<div class="item tap" data-id="${esc(t.id)}"><div class="a"><span>${esc(t.desc)}</span><span class="num ${sign(t.amount)}">${R(t.amount)}</span></div>
+        <div class="b"><span>${esc(t.date)} · ${esc(t.account || "")}${t.person ? " · " + esc(t.person) : ""}</span>${a ? `<span class="pill Answered">Answered: ${esc(a.category)}</span>` : `<span class="pill ${esc(t.status)}">${esc(t.status)}</span>`}</div>
+        <div class="answer" hidden></div></div>`; }).join("")}</div>`
         : `<div class="empty">Nothing waiting. Well done.</div>`) +
       `<h2 style="margin-top:26px">Recent</h2><div class="list">${data.recent.slice(0, 30).map((t) => `<div class="item"><div class="a"><span>${esc(t.desc)}</span><span class="num ${sign(t.amount)}">${R(t.amount)}</span></div>
         <div class="b"><span>${esc(t.date)} · ${esc(t.entity)} / ${esc(t.category)}</span><span>${esc(t.person || "")}</span></div></div>`).join("") || `<div class="empty">No transactions yet.</div>`}</div>`;
+    view.querySelectorAll(".item.tap").forEach((el) => el.querySelector(".a").onclick = el.querySelector(".b").onclick = () => openAnswer(el));
+  }
+  function openAnswer(el) {
+    const box = el.querySelector(".answer");
+    if (!box.hidden) { box.hidden = true; return; }
+    view.querySelectorAll(".answer").forEach((b) => (b.hidden = true));
+    const t = data.review.find((x) => x.id === el.dataset.id); if (!t) return;
+    const carriers = [["S3RVE", "S3RVE", ""], ["Leon (personal or household)", "Household", "Leon"], ["Marzelle (personal or household)", "Household", "Marzelle"], ["Mansio", "Mansio", ""]];
+    const guess = t.entity === "Household" ? (t.person === "Marzelle" ? 2 : 1) : t.entity === "Mansio" ? 3 : t.entity === "S3RVE" && t.category !== "Uncategorised" ? 0 : (t.person === "Marzelle" ? 2 : 1);
+    box.innerHTML = `<div class="field"><label>Who carries it</label><select class="aWho">${carriers.map((c, i) => `<option value="${i}" ${i === guess ? "selected" : ""}>${esc(c[0])}</option>`).join("")}</select></div>
+      <div class="field aPropF" hidden><label>Property</label><select class="aProp">${(data.properties || []).map((p) => `<option>${esc(p)}</option>`).join("")}</select></div>
+      <div class="field"><label>Line</label><select class="aCat"></select></div>
+      <div class="field"><label>Note (optional)</label><input class="aNote" type="text" maxlength="120" placeholder="e.g. birthday gift"></div>
+      <label class="check"><input type="checkbox" class="aRule"> Always do this for <input class="aKw" type="text" value="${esc(suggestKeyword(t.desc))}"> on ${esc(t.account || "this account")}</label>
+      <button class="primary aGo">Save answer</button>`;
+    box.hidden = false;
+    const fill = () => { const c = carriers[+box.querySelector(".aWho").value]; box.querySelector(".aPropF").hidden = c[1] !== "Mansio";
+      const own = c[2] ? [`Personal – ${c[2]}`] : [];
+      const cats = (data.categories || []).filter((k) => (k.entity === c[1] || k.entity === "All") && !/^Personal – /.test(k.name)).map((k) => k.name);
+      const list = [...own, ...cats];
+      box.querySelector(".aCat").innerHTML = list.map((n) => `<option ${n === t.category ? "selected" : ""}>${esc(n)}</option>`).join(""); };
+    box.querySelector(".aWho").onchange = fill; fill();
+    box.querySelector(".aGo").onclick = async (ev) => {
+      ev.stopPropagation();
+      const c = carriers[+box.querySelector(".aWho").value], cat = box.querySelector(".aCat").value;
+      const msg = { type: "review", id: t.id, entity: c[1], person: c[2] || "", property: c[1] === "Mansio" ? box.querySelector(".aProp").value : "",
+        category: cat, note: box.querySelector(".aNote").value.trim(),
+        rule: box.querySelector(".aRule").checked ? { keyword: box.querySelector(".aKw").value.trim() } : null,
+        by: account ? account.username : "", at: new Date().toISOString() };
+      if (msg.rule && msg.rule.keyword.length < 3) { toast("Keyword needs at least 3 letters"); return; }
+      const btn = box.querySelector(".aGo"); btn.disabled = true; btn.textContent = "Saving…";
+      try {
+        const folder = await locateFolder();
+        await graph(itemPath(folder, `${C.inbox}/review_${t.id}_${Date.now()}.json`) + ":/content", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(msg) });
+        const d = answered(); d[t.id] = { category: cat, at: msg.at }; localStorage.setItem(ANS, JSON.stringify(d));
+        toast("Answer saved – applied on the next run"); review();
+      } catch (err) { toast("Save failed: " + err.message, 4000); btn.disabled = false; btn.textContent = "Save answer"; }
+    };
+    box.onclick = (e) => e.stopPropagation();
   }
 
   // ---------------------------------------------------------------- add: slips + hours
