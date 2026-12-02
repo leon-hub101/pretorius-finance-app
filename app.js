@@ -163,7 +163,7 @@
         ["Left", b.marzIn[m] - b.marzOut[m], a.marzIn[m] - a.marzOut[m], true]]) +
       card("Mansio", "Capitec", [["Income", b.mansioIncome[m], a.mansioIncome[m]], ["Mansio lines", -b.mansioCosts[m], -a.mansioCosts[m]],
         ["Net", b.mansioIncome[m] - b.mansioCosts[m], a.mansioIncome[m] - a.mansioCosts[m], true]]) +
-      `<p class="fine">${data.counts.review} to review · ${data.counts.pending} slips waiting for a bank line · ${data.counts.transactions} transactions in the ledger.</p>`;
+      `<p class="fine">${(data.obligations || []).length ? `${data.obligations.length} letter(s) to confirm · ` : ""}${data.counts.review} to review · ${data.counts.pending} slips waiting for a bank line · ${data.counts.transactions} transactions in the ledger.</p>`;
   }
 
   function budgets() {
@@ -239,9 +239,16 @@
   }
   function review() {
     const done = answered(), open = new Set(data.review.map((t) => t.id));
-    Object.keys(done).forEach((k) => { if (!open.has(k)) delete done[k]; }); localStorage.setItem(ANS, JSON.stringify(done));
+    const openOb = new Set((data.obligations || []).map((o) => "ob:" + o.id));
+    Object.keys(done).forEach((k) => { if (!open.has(k) && !openOb.has(k)) delete done[k]; }); localStorage.setItem(ANS, JSON.stringify(done));
     const items = data.review;
-    view.innerHTML = `<h2>To review</h2><p class="fine">Tap a line to say what it was. Answers are applied on the next run; tick “always” to make a rule for next month too.</p>` +
+    const obs = data.obligations || [], obDone = answered();
+    const obHtml = obs.length ? `<h2>Letters to confirm</h2><p class="fine">Read from the _Obligations folder. Approving updates the budget line from the date shown.</p><div class="list">${obs.map((o) => { const d = obDone["ob:" + o.id];
+      return `<div class="item ob" data-ob="${esc(o.id)}"><div class="a"><span>${esc(o.line)} · ${esc(o.entity)}${o.property ? " / " + esc(o.property) : ""}</span><span class="num">${R(o.amount)}</span></div>
+      <div class="b"><span>${esc(o.summary)}<br>${o.current != null ? `Was ${R(o.current)} · ` : ""}from ${esc(o.start)}${o.note ? " · " + esc(o.note) : ""}</span></div>
+      ${d ? `<div class="b"><span class="pill Answered">${d === "approve" ? "Approved" : "Rejected"} – applied on the next run</span></div>`
+          : `<div class="obBtns"><button class="primary obYes">Approve</button><button class="ghost obNo">Reject</button></div>`}</div>`; }).join("")}</div>` : "";
+    view.innerHTML = obHtml + `<h2${obs.length ? ' style="margin-top:26px"' : ""}>To review</h2><p class="fine">Tap a line to say what it was. Answers are applied on the next run; tick “always” to make a rule for next month too.</p>` +
       (items.length ? `<div class="list">${items.map((t) => { const a = done[t.id];
         return `<div class="item tap" data-id="${esc(t.id)}"><div class="a"><span>${esc(t.desc)}</span><span class="num ${sign(t.amount)}">${R(t.amount)}</span></div>
         <div class="b"><span>${esc(t.date)} · ${esc(acctLabel(t.account || ""))}${t.person && t.person !== acctOwner(t.account) ? " · by " + esc(t.person) : ""}</span>${a ? `<span class="pill Answered">Answered: ${esc(a.category)}</span>` : `<span class="pill ${esc(t.status)}">${esc(t.status)}</span>`}</div>
@@ -249,6 +256,19 @@
         : `<div class="empty">Nothing waiting. Well done.</div>`) +
       `<h2 style="margin-top:26px">Recent</h2><div class="list">${data.recent.slice(0, 30).map((t) => `<div class="item"><div class="a"><span>${esc(t.desc)}</span><span class="num ${sign(t.amount)}">${R(t.amount)}</span></div>
         <div class="b"><span>${esc(t.date)} · ${esc(t.entity)} / ${esc(t.category)}</span><span>${esc(t.person || "")}</span></div></div>`).join("") || `<div class="empty">No transactions yet.</div>`}</div>`;
+    view.querySelectorAll(".item.ob").forEach((el) => {
+      const send = async (decision) => {
+        try {
+          const folder = await locateFolder(), id = el.dataset.ob;
+          const msg = { type: "obligation", id, decision, by: account ? account.username : "", at: new Date().toISOString() };
+          await graph(itemPath(folder, `${C.inbox}/obligation_${id}_${Date.now()}.json`) + ":/content", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(msg) });
+          const d = answered(); d["ob:" + id] = decision; localStorage.setItem(ANS, JSON.stringify(d));
+          toast(decision === "approve" ? "Approved – budget updated on the next run" : "Rejected"); review();
+        } catch (err) { toast("Save failed: " + err.message, 4000); }
+      };
+      const y = el.querySelector(".obYes"), n = el.querySelector(".obNo");
+      if (y) y.onclick = () => send("approve"); if (n) n.onclick = () => send("reject");
+    });
     view.querySelectorAll(".item.tap").forEach((el) => el.querySelector(".a").onclick = el.querySelector(".b").onclick = () => openAnswer(el));
   }
   function openAnswer(el) {

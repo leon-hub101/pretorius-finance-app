@@ -1,5 +1,5 @@
 // App shell cache. Data (Graph / OneDrive) is never cached here – the app keeps its own last copy.
-const CACHE = "pf-shell-v11";
+const CACHE = "pf-shell-v12";
 const SHELL = ["/", "/index.html", "/styles.css", "/app.js", "/scan.js", "/config.js", "/vendor/msal-browser.min.js",
   "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/apple-touch-icon.png", "/icons/favicon-32.png",
   "/fonts/cormorant-garamond-latin-500-normal.woff2", "/fonts/cormorant-garamond-latin-600-normal.woff2"];
